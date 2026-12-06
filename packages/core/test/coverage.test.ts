@@ -556,6 +556,70 @@ export function enumDeclOnly(): void {
     ]);
   });
 
+  describe("nested callback whitespace and line breaks", () => {
+    function loc(startLine: number, startColumn: number, endLine: number, endColumn: number | null) {
+      return { start: { line: startLine, column: startColumn }, end: { line: endLine, column: endColumn } };
+    }
+
+    // Locations from Vitest 5's Istanbul reports, rebased to the fixture below.
+    it.each([
+      {
+        layout: "a space before the closing brace",
+        source: "  callback({ apply: (batch) => run(() => publish(batch)) });",
+        outer: loc(2, 31, 2, 57),
+        declaration: loc(2, 13, 2, 21),
+        inner: loc(2, 41, 2, 55)
+      },
+      {
+        layout: "a single-line property with a null end column",
+        source: `  callback({
+    apply: (batch) => run(() => publish(batch)),
+  });`,
+        outer: loc(3, 22, 3, null),
+        declaration: loc(3, 4, 3, 12),
+        inner: loc(3, 32, 3, 46)
+      }
+    ])("attributes apply with $layout", async ({ source, outer, declaration, inner }) => {
+      const projectRoot = await createTempDir("crap-coverage-");
+      tempDirs.push(projectRoot);
+      const filePath = path.join(projectRoot, "src", "sample.ts");
+      await writeProjectFiles(projectRoot, {
+        "package.json": '{"name":"fixture","private":true}',
+        "src/sample.ts": `export function transaction(callback: (writer: { apply: (batch: number) => void }) => void) {
+${source}
+}
+function run(_operation: () => void) {}
+function publish(_batch: number) {}
+`,
+        "coverage/coverage-final.json": JSON.stringify({
+          [filePath]: {
+            path: filePath,
+            fnMap: {
+              "0": { name: "(anonymous_0)", decl: declaration, loc: outer },
+              "1": { name: "(anonymous_1)", loc: inner }
+            },
+            statementMap: { "0": outer, "1": inner },
+            s: { "0": 1, "1": 0 },
+            f: { "0": 1, "1": 0 },
+            branchMap: {},
+            b: {}
+          }
+        })
+      });
+
+      const methods = await parseFileMethods(filePath);
+      const report = await parseCoverageReport(path.join(projectRoot, "coverage", "coverage-final.json"), projectRoot);
+      const [fileCoverage] = report.values();
+      const coverage = coverageForMethods(methods, fileCoverage);
+      const applyIndex = methods.findIndex((method) => method.functionName === "apply");
+      expect(coverage[applyIndex]?.statementCoverage).toEqual({
+        percent: 50,
+        status: "measured",
+        unknownReason: null
+      });
+    });
+  });
+
   it.each(["deduped", "deduped_2"])("canonicalizes duplicate fnMap variants named %s", async (variantName) => {
     const projectRoot = await createTempDir("crap-coverage-");
     tempDirs.push(projectRoot);

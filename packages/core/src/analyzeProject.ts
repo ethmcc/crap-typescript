@@ -282,7 +282,7 @@ async function analyzeFile(
 }
 
 function toMetric(
-  descriptor: MethodDescriptor,
+  { bodyEndBoundary: _bodyEndBoundary, ...descriptor }: MethodDescriptor,
   coverage: ReturnType<typeof coverageForMethods>[number],
   filePath: string,
   relativePath: string,

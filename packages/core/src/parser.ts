@@ -178,6 +178,7 @@ function buildMethodDescriptor(
   const startLine = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
   const endLine =
     sourceFile.getLineAndCharacterOfPosition(Math.max(bodyNode.end - 1, bodyNode.getStart(sourceFile))).line + 1;
+  const bodySpan = toSourceSpan(bodyNode, sourceFile);
   return {
     functionName,
     containerName,
@@ -185,9 +186,30 @@ function buildMethodDescriptor(
     startLine,
     endLine,
     complexity: countCyclomaticComplexity(node),
-    bodySpan: toSourceSpan(bodyNode, sourceFile),
+    bodySpan,
+    bodyEndBoundary: getBodyEndBoundary(node, sourceFile, bodyNode.end, bodySpan.endColumn),
     expectsStatementCoverage: hasAttributableStatements(bodyNode),
     expectsBranchCoverage: hasAttributableBranches(bodyNode)
+  };
+}
+
+function getBodyEndBoundary(
+  node: ts.FunctionLikeDeclaration,
+  sourceFile: ts.SourceFile,
+  end: number,
+  endColumn: number
+) {
+  const suffix = sourceFile.text.slice(end, sourceFile.getLineEndOfPosition(end));
+  const whitespace = /^[ \t]*/.exec(suffix)![0];
+  // A trailing property separator belongs to the object literal, outside the function.
+  const isProperty = ts.isPropertyAssignment(node.parent);
+  const anchor = isProperty ? node.parent.name : node;
+  const declaration = sourceFile.getLineAndCharacterOfPosition(anchor.getStart(sourceFile));
+  const trailingComma = isProperty && /^[ \t]*,[ \t]*$/.test(suffix);
+  return {
+    whitespaceEndColumn: endColumn + whitespace.length,
+    atLineEnd: whitespace === suffix || trailingComma,
+    declarationStart: { line: declaration.line + 1, column: declaration.character }
   };
 }
 

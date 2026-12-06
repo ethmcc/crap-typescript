@@ -1,6 +1,6 @@
 import type { CoverageUnknownReason, MethodDescriptor, SourceSpan } from "./types.js";
 import { computeMethodCoverage, unavailableMethodCoverage } from "./coverageNormalization.js";
-import type { FileCoverage, FunctionCoverageUnit } from "./coverageUnits.js";
+import type { CoveragePosition, FileCoverage, FunctionCoverageUnit } from "./coverageUnits.js";
 import type { MethodCoverage } from "./coverageNormalization.js";
 
 const MAX_COLUMN = Number.MAX_SAFE_INTEGER;
@@ -71,7 +71,7 @@ function buildAttributableMethods(
 
 function matchFunctionCoverage(method: MethodDescriptor, functions: FunctionCoverageUnit[]): MatchOutcome {
   return resolveMatchOutcome([
-    matchByCandidateSpans(method.bodySpan, functions),
+    matchByCandidateSpans(method, functions),
     matchByContainingSpan(method.bodySpan, functions),
     matchByDeclaration(method, functions)
   ]);
@@ -82,24 +82,53 @@ function fnMapMatchSpans(methodSpan: SourceSpan): SourceSpan[] {
   return spansEqual(methodSpan, normalized) ? [methodSpan] : [methodSpan, normalized];
 }
 
-function matchByCandidateSpans(methodSpan: SourceSpan, functions: FunctionCoverageUnit[]): MatchOutcome {
+function matchByCandidateSpans(method: MethodDescriptor, functions: FunctionCoverageUnit[]): MatchOutcome {
+  const methodSpan = method.bodySpan;
   for (const candidateSpan of fnMapMatchSpans(methodSpan)) {
     const exactMatch = uniqueMatchOutcome(functions.filter((entry) => spansEqual(entry.span, candidateSpan)));
     if (exactMatch !== undefined) {
       return exactMatch;
     }
 
-    const lineAlignedMatch = uniqueMatchOutcome(
-      functions.filter(
-        (entry) => spansShareBoundaryLines(entry.span, candidateSpan) && spansOverlap(entry.span, candidateSpan)
-      )
+    const lineAligned = functions.filter(
+      (entry) => spansShareBoundaryLines(entry.span, candidateSpan) && spansOverlap(entry.span, candidateSpan)
     );
+    const lineAlignedMatch = uniqueMatchOutcome(lineAligned);
+    if (lineAlignedMatch === null && candidateSpan === methodSpan) {
+      return matchBodyEndBoundary(method, lineAligned);
+    }
     if (lineAlignedMatch !== undefined) {
       return lineAlignedMatch;
     }
   }
 
   return undefined;
+}
+
+function matchBodyEndBoundary(method: MethodDescriptor, candidates: FunctionCoverageUnit[]): MatchOutcome {
+  const { bodySpan } = method;
+  const outer = candidates.filter((entry) => entry.span.startColumn === bodySpan.startColumn);
+  if (outer.length !== 1) return null;
+  const entry = outer[0]!;
+  if (!matchesSourceBodyEnd(method, entry)) return null;
+
+  // Keep ownership within the AST body, even when the report extends to EOL.
+  const nested = candidates.every((other) => other === entry || spanContains(bodySpan, other.span));
+  return nested ? { ...entry, span: bodySpan } : null;
+}
+
+function matchesSourceBodyEnd(method: MethodDescriptor, entry: FunctionCoverageUnit): boolean {
+  const boundary = method.bodyEndBoundary;
+  if (!boundary || entry.spanSource !== "loc") return false;
+  const end = entry.span.endColumn;
+  if (end !== MAX_COLUMN) {
+    return end >= method.bodySpan.endColumn && end <= boundary.whitespaceEndColumn;
+  }
+  return boundary.atLineEnd && samePosition(entry.declarationStart, boundary.declarationStart);
+}
+
+function samePosition(left: CoveragePosition | undefined, right: CoveragePosition): boolean {
+  return left?.line === right.line && left.column === right.column;
 }
 
 function matchByContainingSpan(methodSpan: SourceSpan, functions: FunctionCoverageUnit[]): MatchOutcome {

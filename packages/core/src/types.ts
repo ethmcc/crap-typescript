@@ -62,6 +62,11 @@ export interface MethodDescriptor {
   endLine: number;
   complexity: number;
   bodySpan: SourceSpan;
+  bodyEndBoundary?: {
+    whitespaceEndColumn: number;
+    atLineEnd: boolean;
+    declarationStart: { line: number; column: number };
+  };
   expectsStatementCoverage: boolean;
   expectsBranchCoverage: boolean;
 }
